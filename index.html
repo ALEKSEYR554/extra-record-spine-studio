@@ -1,0 +1,2282 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Universal Spine Dialogue Studio</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/EsotericSoftware/spine-runtimes@3.8/spine-ts/player/css/spine-player.css" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;500;700&family=Roboto:wght@400;500;700&display=swap" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; display: flex; height: 100vh; overflow: hidden;
+      background: #121218; color: #ececf4; font-family: system-ui, -apple-system, sans-serif;
+    }
+    .panel {
+      width: 310px; background: #1a1a24; border-right: 1px solid #2b2b3b;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .panel.right { border-right: none; border-left: 1px solid #2b2b3b; width: 330px; }
+    .tabs { display: flex; border-bottom: 1px solid #2b2b3b; }
+    .tabs button {
+      flex: 1; padding: 9px 4px; border: none; border-radius: 0; background: #16161f;
+      color: #8f95b0; cursor: pointer; font-size: 11px; text-align: center;
+      border-bottom: 2px solid transparent;
+    }
+    .tabs button.active { color: #fff; background: #1e1e2b; border-bottom-color: #d14052; font-weight: 600; }
+    .tab-body { flex: 1; overflow-y: auto; padding: 12px; display: none; flex-direction: column; gap: 12px; }
+    .tab-body.active { display: flex; }
+
+    h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #8f95b0; }
+    label.field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #9aa0b8; }
+    .row { display: flex; gap: 6px; align-items: center; }
+    .row > * { flex: 1; }
+    input[type="text"], input[type="number"], textarea, select {
+      width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid #323246;
+      background: #242433; color: #ececf4; font-size: 12px; font-family: inherit;
+    }
+    textarea { resize: vertical; min-height: 76px; line-height: 1.4; }
+    input[type="range"] { width: 100%; accent-color: #d14052; }
+    input[type="file"] { font-size: 11px; color: #9aa0b8; width: 100%; }
+    button {
+      padding: 6px 9px; border: 1px solid #323246; border-radius: 6px; background: #262636;
+      color: #ececf4; cursor: pointer; font-size: 12px; text-align: center;
+    }
+    button:hover { background: #323246; }
+    button.primary { background: #c93b4b; border-color: #e45666; font-weight: 600; }
+    button.primary:hover { background: #d94657; }
+    button.active { background: #c93b4b; border-color: #e45666; font-weight: 600; }
+
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+    .grid2 button { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+    .slot-item { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; }
+    .slot-item span { font-size: 11px; color: #8f95b0; }
+
+    /* Сцена с точной рамкой 16:9 как в игре (3840×2160) */
+    #stageWrap {
+      flex: 1; position: relative; overflow: hidden;
+      container-type: size;
+      background: #08080c;
+      display: flex; align-items: center; justify-content: center;
+      padding: 10px;
+    }
+    #gameFrame {
+      position: relative;
+      width: min(100%, calc(100cqh * 16 / 9));
+      height: auto;
+      max-height: 100%;
+      aspect-ratio: 16 / 9;
+      background: #0d0d12 center/cover no-repeat;
+      overflow: hidden;
+      container-type: size;
+      box-shadow: 0 12px 48px rgba(0, 0, 0, 0.7);
+      border: 1px solid #242433;
+      cursor: grab; user-select: none; touch-action: none;
+    }
+    #gameFrame.dragging { cursor: grabbing; }
+    #warnBanner {
+      display: none; position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+      background: #8d2934; color: #fff; padding: 8px 14px; border-radius: 8px;
+      font-size: 12px; z-index: 50; max-width: 90%;
+    }
+
+    /* Слой 1: нижний градиент ПОД персонажем (VerticalBox_ImageBG: 860/2160 = 39.8%) */
+    #bgGradient {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 42cqh;
+      background: linear-gradient(
+        to top,
+        rgba(0, 21, 41, 0.62) 0%,
+        rgba(0, 21, 41, 0.50) 72%,
+        rgba(0, 21, 41, 0.00) 100%
+      );
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    /* Слой 2: Spine-персонаж на весь 16:9 кадр (позиция задаётся внутри WebGL-камеры) */
+    .charLayer {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      pointer-events: none;
+    }
+    #layer0 { z-index: 8; }
+    #layer1 { z-index: 7; }
+    .charLayer > div { width: 100%; height: 100%; }
+    .spine-player-controls { pointer-events: auto; opacity: 0; transition: opacity 0.2s; }
+    #gameFrame:hover .spine-player-controls { opacity: 1; }
+
+    /* Слой 3: интерфейс диалога (ПОВЕРХ персонажа) */
+    #dialogueOverlay {
+      position: absolute; inset: 0; pointer-events: none;
+      z-index: 10;
+    }
+    #dialogueOverlay.custom-box {
+      display: flex; align-items: flex-end; justify-content: center;
+      padding: 0 4% 2.5%;
+    }
+    #dialogueBoxWrap {
+      position: relative; width: 100%; height: 100%;
+      background-size: 100% 100%; background-repeat: no-repeat;
+    }
+    #dialogueOverlay.custom-box #dialogueBoxWrap {
+      height: auto; max-width: 1100px; min-height: 155px; padding: 24px 30px 20px; border-radius: 10px;
+    }
+
+    #gameFrame.transparent-bg {
+      background-color: transparent !important;
+      background-image:
+        linear-gradient(45deg, #1d1d26 25%, transparent 25%),
+        linear-gradient(-45deg, #1d1d26 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #1d1d26 75%),
+        linear-gradient(-45deg, transparent 75%, #1d1d26 75%) !important;
+      background-size: 24px 24px !important;
+      background-position: 0 0, 0 12px, 12px -12px, -12px 0 !important;
+    }
+
+    /* Мягкое свечение T_Shop_ItemLight_Deco под именем */
+    #nameGlow {
+      position: absolute;
+      left: 33.2cqw;
+      bottom: 26.8cqh;
+      width: 16cqw;
+      height: 8cqh;
+      background: var(--ui-glow) center/contain no-repeat;
+      opacity: 0.5;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    /* Имя говорящего (69.3% сверху линии -> имя чуть выше линии) */
+    #namePlate {
+      position: absolute;
+      left: 37.3cqw;
+      bottom: 31.1cqh;
+      font-family: "Roboto", system-ui, sans-serif;
+      font-size: 3.21cqh; /* 52pt в 4K */
+      font-weight: 500;
+      letter-spacing: 0.015em;
+      color: #67BDFF;
+      -webkit-text-stroke: 0.16cqh #1C2F4D;
+      paint-order: stroke fill;
+      text-shadow: 0.19cqh 0.19cqh 0 rgba(0, 0, 0, 0.8);
+      white-space: nowrap;
+      z-index: 2;
+      background-size: 100% 100%; background-repeat: no-repeat;
+    }
+
+    /* Голубая линия #419DE0 + ромбик T_Common_SeperatePoint_Icon */
+    #nameRule {
+      position: absolute;
+      left: 35.1cqw;
+      bottom: 30.4cqh;
+      width: 34cqw;
+      height: 0.22cqh;
+      background: linear-gradient(to right, #419DE0 0%, #419DE0 62%, rgba(65, 157, 224, 0) 100%);
+      z-index: 2;
+    }
+    #nameRule::before {
+      content: "";
+      position: absolute;
+      left: -0.95cqw;
+      top: 50%;
+      width: 1.67cqw;
+      height: 2.22cqh;
+      transform: translateY(-50%);
+      background: var(--ui-icon) center/contain no-repeat;
+    }
+    #nameRule.no-icon::before {
+      left: -0.25cqw;
+      width: 0.65cqh; height: 0.65cqh;
+      background: #9ee0ff;
+      transform: translateY(-50%) rotate(45deg);
+      box-shadow: 0 0 8px rgba(103, 189, 255, 0.95), 0 0 14px rgba(65, 157, 224, 0.7);
+    }
+
+    /* Текст реплики (верх 1-й строки ровно под линией: 72.2% сверху) */
+    #dialogueText {
+      position: absolute;
+      left: 38.6cqw;
+      right: 6cqw;
+      top: 71.2cqh;
+      font-family: "Roboto", system-ui, sans-serif;
+      font-size: 3.70cqh; /* 60pt в 4K */
+      font-weight: 400;
+      letter-spacing: 0.015em;
+      line-height: 1.48;
+      color: #C7EFFA;
+      -webkit-text-stroke: 0.14cqh rgba(28, 47, 77, 0.85);
+      paint-order: stroke fill;
+      text-shadow: 0.19cqh 0.19cqh 0 rgba(0, 0, 0, 0.8);
+      white-space: pre-wrap;
+      z-index: 2;
+    }
+    #dialogueText:not(:empty)::after {
+      content: "";
+      display: inline-block;
+      margin-left: 0.35em;
+      width: 1.9cqh; height: 1.9cqh;
+      vertical-align: -0.25cqh;
+      background: var(--ui-arrow) center/contain no-repeat;
+      animation: nextBounce 0.9s ease-in-out infinite;
+    }
+    #dialogueText.no-arrow:not(:empty)::after {
+      content: "▼";
+      width: auto; height: auto;
+      background: none;
+      font-size: 0.6em;
+      color: #C7EFFA;
+      vertical-align: middle;
+      text-shadow: 0.12cqh 0.12cqh 0 rgba(0, 0, 0, 0.8);
+    }
+    @keyframes nextBounce {
+      0%, 100% { transform: translateY(-0.3cqh); }
+      50%      { transform: translateY(0.5cqh); }
+    }
+
+    #dialogueOverlay.custom-box #nameGlow,
+    #dialogueOverlay.custom-box #nameRule,
+    #dialogueOverlay.custom-box #dialogueText::after { display: none; }
+    #dialogueOverlay.custom-box #namePlate {
+      top: -22px; left: 26px; bottom: auto; min-width: 140px; padding: 6px 20px;
+      border-radius: 6px; font-size: 16px; font-weight: 700; color: #fff; text-align: center;
+      -webkit-text-stroke: 0;
+    }
+    #dialogueOverlay.custom-box #dialogueText {
+      position: static; font-size: 20px; letter-spacing: normal; color: #f6f6fb; -webkit-text-stroke: 0;
+    }
+
+    /* Список реплик */
+    .line-card {
+      border: 1px solid #2e2e40; background: #222230; border-radius: 7px; padding: 7px;
+      cursor: pointer; display: flex; flex-direction: column; gap: 3px;
+    }
+    .line-card.active { border-color: #d14052; background: #2c2028; }
+    .line-card .meta { font-size: 10px; color: #9aa0b8; display: flex; justify-content: space-between; }
+    .line-card .txt { font-size: 12px; color: #ececf4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge {
+      display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 10px;
+      background: #2f3b52; color: #a9c7ff; margin-left: 4px;
+    }
+    .badge.ls { background: #244a38; color: #8af0bb; }
+    .muted { font-size: 11px; color: #7f85a0; }
+
+    .lang-bar {
+      display: flex; align-items: center; gap: 6px; padding: 7px 10px;
+      background: #14141c; border-bottom: 1px solid #2b2b3b;
+    }
+    .lang-bar select { flex: 1; padding: 4px 6px; font-size: 11px; }
+    .lang-bar button { padding: 4px 8px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  </style>
+</head>
+<body>
+
+  <!-- Левая панель: персонаж, эмоции, части -->
+  <aside class="panel">
+    <div class="lang-bar">
+      <span>🌐</span>
+      <select id="langSelect"></select>
+      <button id="langQuickBtn" type="button" data-i18n-title="btn_lang_title">RU / EN</button>
+    </div>
+    <div class="tabs">
+      <button class="active" data-tab="tabChar" data-i18n="tab_char">Персонаж</button>
+      <button data-tab="tabParts" data-i18n="tab_parts">Части</button>
+      <button data-tab="tabStyle" data-i18n="tab_style">Спрайты</button>
+    </div>
+
+    <div id="tabChar" class="tab-body active">
+      <label class="field"><span data-i18n="lbl_category">Категория</span>
+        <select id="catFilter">
+          <option value="ALL" data-i18n="opt_all">Все</option>
+          <option value="Master">Master</option>
+          <option value="Servant">Servant</option>
+          <option value="Npc">Npc</option>
+        </select>
+      </label>
+
+      <label class="field"><span data-i18n="lbl_active_slot">Активный слот</span>
+        <select id="activeSlotSel">
+          <option value="0" data-i18n="opt_slot1">Слот 1 (основной)</option>
+          <option value="1" data-i18n="opt_slot2">Слот 2 (второй персонаж)</option>
+        </select>
+      </label>
+
+      <label class="field"><span data-i18n="lbl_character">Персонаж / костюм</span>
+        <select id="charSelect"></select>
+      </label>
+      <div id="charMeta" class="muted"></div>
+
+      <div>
+        <h4 data-i18n="hdr_transform">Позиция и масштаб</h4>
+        <label class="field"><span><span data-i18n="lbl_pos_x">X:</span> <span id="posXVal">0</span>px</span>
+          <input id="posX" type="range" min="-1200" max="1200" value="0" />
+        </label>
+        <label class="field"><span><span data-i18n="lbl_pos_y">Y:</span> <span id="posYVal">0</span>px</span>
+          <input id="posY" type="range" min="-800" max="1500" value="0" />
+        </label>
+        <label class="field"><span><span data-i18n="lbl_scale">Масштаб:</span> <span id="scaleVal">1.00</span></span>
+          <input id="scaleR" type="range" min="0.2" max="4.5" step="0.02" value="1" />
+        </label>
+        <div class="row" style="margin-top:6px;">
+          <button id="flipBtn" data-i18n="btn_flip">Отразить X</button>
+          <button id="resetPosBtn" data-i18n="btn_reset_pos">Сброс позы</button>
+          <button id="clearSlotBtn" data-i18n="btn_clear_slot">Убрать слот</button>
+        </div>
+      </div>
+
+      <div id="skinsBlock" style="display:none;">
+        <h4 data-i18n="hdr_skins">Скины (одежда / волосы / очки)</h4>
+        <div id="skinsList" class="grid2"></div>
+      </div>
+
+      <div>
+        <h4 data-i18n="hdr_emotions">Эмоции (Group)</h4>
+        <input id="groupSearch" type="text" placeholder="Поиск эмоции..." data-i18n-placeholder="ph_emotion_search" style="margin-bottom:6px;" />
+        <div id="groups" class="grid2"></div>
+      </div>
+    </div>
+
+    <div id="tabParts" class="tab-body">
+      <div class="muted" data-i18n="txt_parts_hint">Ручная сборка по трекам (Body/Face/Eye/Mouth/Other/Overwrite):</div>
+      <div id="slots"></div>
+      <div>
+        <h4 data-i18n="hdr_raw_anims">Сырые анимации из .skel</h4>
+        <div class="row">
+          <select id="rawAnimSelect"></select>
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <input id="rawTrack" type="number" value="95" min="0" max="150" data-i18n-title="title_track_num" title="Номер трека" />
+          <button id="rawPlayBtn" data-i18n="btn_play">Запустить</button>
+          <button id="rawStopBtn" data-i18n="btn_stop">Стоп</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="tabStyle" class="tab-body">
+      <h4 data-i18n="hdr_bg">Фон сцены / Хромакей</h4>
+      <label class="field"><span data-i18n="lbl_bg_file">Изображение фона</span>
+        <input id="bgFile" type="file" accept="image/*" />
+      </label>
+      <div class="row">
+        <label class="field"><span data-i18n="lbl_bg_color">Цвет фона</span>
+          <input id="bgColor" type="color" value="#0d0d12" style="height:28px;padding:1px;border-radius:4px;border:1px solid #323246;background:#242433;" />
+        </label>
+        <button id="clearBgBtn" style="margin-top:14px;" data-i18n="btn_reset">Сбросить</button>
+      </div>
+      <div class="grid2">
+        <button type="button" id="bgGreenBtn" style="background:#174717;border-color:#2ea02e;" data-i18n="btn_bg_green">🟩 Зелёный</button>
+        <button type="button" id="bgBlueBtn" style="background:#14285c;border-color:#3568d4;" data-i18n="btn_bg_blue">🟦 Синий</button>
+        <button type="button" id="bgDarkBtn" data-i18n="btn_bg_dark">⬛ Тёмный</button>
+        <button type="button" id="bgTransBtn" data-i18n="btn_bg_trans">🏁 Прозрачный</button>
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:#9aa0b8;cursor:pointer;">
+        <input id="hideGradCb" type="checkbox" /> <span data-i18n="lbl_hide_grad">Убрать нижний градиент (чистый хромакей)</span>
+      </label>
+
+      <h4 data-i18n="hdr_ui_sprites">Спрайты диалогового окна</h4>
+      <label class="field"><span data-i18n="lbl_box_file">Рамка окна (PNG)</span>
+        <input id="boxFile" type="file" accept="image/*" />
+      </label>
+      <label class="field"><span data-i18n="lbl_plate_file">Плашка имени (PNG)</span>
+        <input id="plateFile" type="file" accept="image/*" />
+      </label>
+      <label class="field"><span data-i18n="lbl_show_box">Показывать окно</span>
+        <select id="showBoxSel">
+          <option value="1" data-i18n="opt_yes">Да</option>
+          <option value="0" data-i18n="opt_no">Нет (только персонаж)</option>
+        </select>
+      </label>
+      <label class="field"><span><span data-i18n="lbl_font_size">Размер текста:</span> <span id="fontSizeVal">20</span>px</span>
+        <input id="fontSizeR" type="range" min="12" max="40" value="20" />
+      </label>
+      <label class="field"><span><span data-i18n="lbl_box_h">Высота окна:</span> <span id="boxHVal">155</span>px</span>
+        <input id="boxHR" type="range" min="80" max="320" value="155" />
+      </label>
+      <label class="field"><span data-i18n="lbl_font_fam">Шрифт окна</span>
+        <select id="fontFamSel">
+          <option value='"Roboto", system-ui, sans-serif' data-i18n="opt_font_roboto">Roboto (как в русификаторе)</option>
+          <option value='"Roboto Condensed", system-ui, sans-serif' data-i18n="opt_font_condensed">Roboto Condensed (ориг. EN)</option>
+        </select>
+      </label>
+      <button id="clearSpritesBtn" data-i18n="btn_clear_sprites">Сбросить спрайты</button>
+    </div>
+  </aside>
+
+  <!-- Центральная сцена -->
+  <main id="stageWrap">
+    <div id="warnBanner"></div>
+    <div id="gameFrame">
+      <div id="bgGradient"></div>
+      <div id="layer0" class="charLayer"><div id="player0"></div></div>
+      <div id="layer1" class="charLayer"><div id="player1"></div></div>
+      <div id="dialogueOverlay">
+        <div id="dialogueBoxWrap">
+          <div id="nameGlow"></div>
+          <div id="namePlate"></div>
+          <div id="nameRule"></div>
+          <div id="dialogueText"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Правая панель: редактор диалога и сценарий -->
+  <aside class="panel right">
+    <div class="tabs">
+      <button class="active" data-tab="tabLine" data-i18n="tab_line">Реплика</button>
+      <button data-tab="tabScript" data-i18n="tab_script">Сценарий</button>
+    </div>
+
+    <div id="tabLine" class="tab-body active">
+      <label class="field"><span data-i18n="lbl_speaker">Имя говорящего</span>
+        <input id="speakerInput" type="text" placeholder="Тосака Рин" data-i18n-placeholder="ph_speaker" />
+      </label>
+      <label class="field"><span data-i18n="lbl_text">Текст реплики</span>
+        <textarea id="textInput" placeholder="Введите текст диалога..." data-i18n-placeholder="ph_text"></textarea>
+      </label>
+
+      <h4 data-i18n="hdr_lipsync">Lip Sync</h4>
+      <div class="row">
+        <select id="lipMode">
+          <option value="talk" data-i18n="opt_lip_talk">Речь (22_Talk — как в игре)</option>
+          <option value="flap" data-i18n="opt_lip_flap">Чередование (открыт / закрыт)</option>
+          <option value="vowels" data-i18n="opt_lip_vowels">Overwrite-гласные (a/i/u/e/o)</option>
+          <option value="off" data-i18n="opt_lip_off">Выкл</option>
+        </select>
+      </div>
+      <label class="field"><span><span data-i18n="lbl_type_speed">Скорость печати (мс/символ):</span> <span id="speedVal">36</span></span>
+        <input id="speedR" type="range" min="10" max="250" value="36" />
+      </label>
+      <div class="row">
+        <label class="field"><span data-i18n="lbl_sfx_mode">Звук печати</span>
+          <select id="sfxModeSel">
+            <option value="auto" data-i18n="opt_sfx_auto">Авто (type_se.wav / встроенный)</option>
+            <option value="off" data-i18n="opt_sfx_off">Выкл</option>
+          </select>
+        </label>
+        <label class="field"><span data-i18n="lbl_sfx_vol">Громкость</span>
+          <input id="sfxVolR" type="range" min="0" max="1" step="0.05" value="0.25" />
+        </label>
+      </div>
+      <label class="field"><span data-i18n="lbl_sfx_file">Свой звук печати (.wav / .ogg)</span>
+        <input id="sfxFile" type="file" accept="audio/*" />
+      </label>
+      <div id="lipInfo" class="muted"></div>
+
+      <div class="row">
+        <button id="previewTypeBtn" class="primary" data-i18n="btn_preview_type">▶ Тест печати</button>
+        <button id="stopTypeBtn" data-i18n="btn_stop_type">■ Стоп</button>
+      </div>
+      <div class="row">
+        <button id="updateLineBtn" data-i18n="btn_update_line">Обновить реплику</button>
+        <button id="addLineBtn" data-i18n="btn_add_line">+ В сценарий</button>
+      </div>
+      <button id="exportPngBtn" data-i18n="btn_export_png">📸 Сохранить кадр (PNG)</button>
+    </div>
+
+    <div id="tabScript" class="tab-body">
+      <div class="row">
+        <button id="playScriptBtn" class="primary" data-i18n="btn_play_script">▶ Играть всё</button>
+        <button id="stopScriptBtn" data-i18n="btn_stop_script">■ Стоп</button>
+      </div>
+      <div class="row">
+        <button id="exportJsonBtn" data-i18n="btn_export_json">Экспорт JSON</button>
+        <button id="importJsonBtn" data-i18n="btn_import_json">Импорт JSON</button>
+        <input id="importJsonFile" type="file" accept=".json" style="display:none;" />
+      </div>
+      <div style="border-top:1px solid #2b2b3b;padding-top:8px;display:flex;flex-direction:column;gap:6px;">
+        <h4 data-i18n="hdr_video">Запись видео (WebM)</h4>
+        <div class="row">
+          <select id="recResSel">
+            <option value="1280x720">1280×720 (30 fps)</option>
+            <option value="1920x1080">1920×1080 (30 fps)</option>
+          </select>
+        </div>
+        <div class="row">
+          <button id="recToggleBtn" data-i18n="btn_rec_start">🔴 Запись</button>
+          <button id="recScriptBtn" class="primary" data-i18n="btn_rec_script">🎬 Записать сценарий</button>
+        </div>
+        <div id="recStatus" class="muted"></div>
+      </div>
+      <div id="scriptList" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+  </aside>
+
+  <script src="https://cdn.jsdelivr.net/gh/EsotericSoftware/spine-runtimes@3.8/spine-ts/build/spine-player.min.js"></script>
+  <script>
+    const STATIC_BASE =
+      (location.hostname === "127.0.0.1" || location.hostname === "localhost")
+        ? ""
+        : "https://static.extra-record.fate-custom-wars.ru";
+
+    const assetUrl = (p) => {
+      if (!p) return p;
+      if (/^(https?:|blob:|data:)/i.test(p)) return p;
+      return STATIC_BASE ? `${STATIC_BASE}/${p.replace(/^\.\//, "")}` : p;
+    };
+
+    // Прокидываем пути к UI-иконкам в CSS-переменные (вместо жёстких ./studio_data/ui/...)
+    document.documentElement.style.setProperty("--ui-glow",  `url("${assetUrl("./studio_data/ui/T_Shop_ItemLight_Deco.png")}")`);
+    document.documentElement.style.setProperty("--ui-icon",  `url("${assetUrl("./studio_data/ui/T_Common_SeperatePoint_Icon.png")}")`);
+    document.documentElement.style.setProperty("--ui-arrow", `url("${assetUrl("./studio_data/ui/T_CutScene_Arrow_Icon_Double.png")}")`);
+
+    const TRACK_BASE = {
+      Body: 0, Face: 10, Hair: 20, Eye: 30, Pupil: 40, Eyebrow: 50, Mouth: 60, Other: 70, Overwrite: 80
+    };
+    const TRACK_SPAN = 10;
+
+    // Маппинг гласных (RU / EN / JP) -> визема a/i/u/e/o
+    const VOWEL_MAP = {};
+    for (const ch of "аяaあかさたなはまやらわがざだばぱぁゃアカサタナハマヤラワガザダバパァャ") VOWEL_MAP[ch] = "a";
+    for (const ch of "иыійiいきしちにひみりぎじぢびぴぃイキシチニヒミリギジヂビピィ") VOWEL_MAP[ch] = "i";
+    for (const ch of "уюuwうくすつぬふむゆるぐずづぶぷぅゅウクスツヌフムユルグズヅブプゥュ") VOWEL_MAP[ch] = "u";
+    for (const ch of "еэeえけせてねへめれげぜでべぺぇエケセテネヘメレゲゼデベペェ") VOWEL_MAP[ch] = "e";
+    for (const ch of "оёoおこそとのほもよろをごぞどぼぽぉょオコソトノホモヨロヲゴゾドボポォョ") VOWEL_MAP[ch] = "o";
+
+    let manifest = { characters: [] };
+    const presetCache = new Map();
+    let activeSlotIdx = 0;
+
+    function emptySlotState(idx) {
+      return {
+        idx, loadToken: 0, charId: "", charMeta: null, player: null,
+        presets: { groups: {}, parts: {}, lipSync: { hasOverwrite: false, vowels: {}, other: [] } },
+        activeGroup: "", activeParts: {}, activeSkins: [], baseBounds: null, isTalking: false,
+        x: 0, y: 0, scale: 1, flip: false
+      };
+    }
+    const slots = [emptySlotState(0), emptySlotState(1)];
+
+    // Состояние оформления и сценария
+    const styleState = {
+      bgUrl: "", bgColor: "#0d0d12", bgTransparent: false, hideGradient: false,
+      boxUrl: "", plateUrl: "", fontSize: 20, boxH: 155, showBox: true,
+      bgImg: null, boxImg: null, plateImg: null,
+      fontFamily: '"Roboto", system-ui, sans-serif'
+    };
+    
+    let scriptLines = [];
+    const uiImgs = { glow: null, icon: null, arrow: null };
+    let currentLineIdx = -1;
+    let typingTimer = null;
+    let scriptPlaying = false;
+
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    function showWarn(msg) {
+      const b = $("warnBanner");
+      b.textContent = msg;
+      b.style.display = msg ? "block" : "none";
+    }
+
+    // Drag & Wheel Zoom прямо по сцене для активного слота
+    (() => {
+      const frame = $("gameFrame");
+      let dragState = null;
+
+      frame.addEventListener("pointerdown", e => {
+        if (e.button !== 0) return;
+        if (e.target.closest(".spine-player-controls")) return; // не мешаем нижней панели плеера
+        const s = slots[activeSlotIdx];
+        if (!s.player) return;
+
+        dragState = {
+          id: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origX: s.x,
+          origY: s.y
+        };
+        frame.classList.add("dragging");
+        frame.setPointerCapture(e.pointerId);
+      });
+
+      frame.addEventListener("pointermove", e => {
+        if (!dragState) return;
+        const s = slots[activeSlotIdx];
+        const rect = frame.getBoundingClientRect();
+        const kX = 1920 / (rect.width || 1280);
+        const kY = 1080 / (rect.height || 720);
+        s.x = dragState.origX + (e.clientX - dragState.startX) * kX;
+        s.y = dragState.origY + (e.clientY - dragState.startY) * kY;
+        syncTransformControls();
+        applyTransform(s);
+      });
+
+      const endDrag = e => {
+        if (!dragState) return;
+        try { frame.releasePointerCapture(dragState.id); } catch {}
+        dragState = null;
+        frame.classList.remove("dragging");
+      };
+      frame.addEventListener("pointerup", endDrag);
+      frame.addEventListener("pointercancel", endDrag);
+
+      // Зум колесом мыши (0.15x .. 12.0x)
+      frame.addEventListener("wheel", e => {
+        if (e.target.closest(".spine-player-controls")) return;
+        const s = slots[activeSlotIdx];
+        if (!s.player) return;
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08;
+        s.scale = Math.max(0.15, Math.min(12.0, +(s.scale * factor).toFixed(3)));
+        syncTransformControls();
+        applyTransform(s);
+      }, { passive: false });
+    })();
+
+    // === i18n: автозагрузка всех ./lang/*.json ===
+    const I18N = {};
+    let currentLang = localStorage.getItem("studio_lang") || "ru";
+
+    function t(key, vars = {}) {
+      let str =
+        I18N[currentLang]?.[key] ??
+        I18N.en?.[key] ??
+        I18N.ru?.[key] ??
+        key;
+      for (const [k, v] of Object.entries(vars)) {
+        str = str.replaceAll(`{${k}}`, v);
+      }
+      return str;
+    }
+
+    function applyLanguage(code) {
+      if (!I18N[code]) return;
+      currentLang = code;
+      localStorage.setItem("studio_lang", code);
+      document.documentElement.lang = code;
+      $("langSelect").value = code;
+
+      document.querySelectorAll("[data-i18n]").forEach(el => {
+        el.textContent = t(el.dataset.i18n);
+      });
+      document.querySelectorAll("[data-i18n-placeholder]").forEach(el => {
+        el.placeholder = t(el.dataset.i18nPlaceholder);
+      });
+      document.querySelectorAll("[data-i18n-title]").forEach(el => {
+        el.title = t(el.dataset.i18nTitle);
+      });
+
+      // Перерисовываем динамические списки и подписи
+      if ($("recToggleBtn")) {
+        const isRec = recorder && recorder.state === "recording";
+        $("recToggleBtn").textContent = t(isRec ? "btn_rec_stop" : "btn_rec_start");
+      }
+      if (manifest.characters.length) populateCharSelect();
+      renderActiveSlotUI();
+    }
+
+    async function initLanguages() {
+      let files = [];
+      // 1) Пытаемся автоматически прочитать список *.json из папки ./lang/ (работает с python -m http.server)
+      try {
+        const dirRes = await fetch("./lang/");
+        if (dirRes.ok) {
+          const html = await dirRes.text();
+          const matches = [...html.matchAll(/href="([^"]+\.json)"/gi)].map(m => m[1].split("/").pop());
+          files = [...new Set(matches.filter(f => f !== "languages.json"))];
+        }
+      } catch {}
+
+      // 2) Запасной список, если сервер не отдаёт листинг папки
+      if (!files.length) files = ["ru.json", "en.json"];
+
+      await Promise.all(files.map(async fname => {
+        try {
+          const r = await fetch(`./lang/${fname}`);
+          if (!r.ok) return;
+          const data = await r.json();
+          const code = data._meta?.code || fname.replace(/\.json$/i, "");
+          I18N[code] = data;
+        } catch {}
+      }));
+
+      const sel = $("langSelect");
+      sel.innerHTML = "";
+      Object.entries(I18N).forEach(([code, data]) => {
+        const opt = document.createElement("option");
+        opt.value = code;
+        opt.textContent = data._meta?.name || code.toUpperCase();
+        sel.appendChild(opt);
+      });
+
+      if (!I18N[currentLang]) currentLang = I18N.ru ? "ru" : Object.keys(I18N)[0];
+      if (currentLang) applyLanguage(currentLang);
+    }
+
+    $("langSelect").onchange = e => applyLanguage(e.target.value);
+    $("langQuickBtn").onclick = () => {
+      const codes = Object.keys(I18N);
+      if (codes.includes("ru") && codes.includes("en")) {
+        applyLanguage(currentLang === "ru" ? "en" : "ru");
+      } else if (codes.length > 1) {
+        applyLanguage(codes[(codes.indexOf(currentLang) + 1) % codes.length]);
+      }
+    };
+
+    // Создаём SpinePlayer с сохранением WebGL-буфера для корректного экспорта PNG
+    function createSpinePlayer(containerId, cfg) {
+      const origGetContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+        if (type === "webgl" || type === "experimental-webgl" || type === "webgl2") {
+          attrs = Object.assign({}, attrs, {
+            preserveDrawingBuffer: true,
+            alpha: true,
+            premultipliedAlpha: true
+          });
+        }
+        const ctx = origGetContext.call(this, type, attrs);
+        if (ctx && (type === "webgl" || type === "experimental-webgl" || type === "webgl2") && !ctx._alphaFixApplied) {
+          ctx._alphaFixApplied = true;
+          const origBlendFunc = ctx.blendFunc.bind(ctx);
+          ctx.blendFunc = (sfactor, dfactor) => {
+            // Normal: не даём полупрозрачным краям волос/ресниц/глаз снижать альфу ниже 1.0
+            if (sfactor === ctx.SRC_ALPHA && dfactor === ctx.ONE_MINUS_SRC_ALPHA) {
+              return ctx.blendFuncSeparate(
+                ctx.SRC_ALPHA, ctx.ONE_MINUS_SRC_ALPHA,
+                ctx.ONE, ctx.ONE_MINUS_SRC_ALPHA
+              );
+            }
+            // Additive: сохраняем альфу (и не теряем свечение на прозрачном фоне)
+            if (sfactor === ctx.SRC_ALPHA && dfactor === ctx.ONE) {
+              return ctx.blendFuncSeparate(
+                ctx.SRC_ALPHA, ctx.ONE,
+                ctx.ONE, ctx.ONE_MINUS_SRC_ALPHA
+              );
+            }
+            // Multiply / Screen: тени и блики не меняют альфу подложки
+            if (
+              (sfactor === ctx.DST_COLOR && dfactor === ctx.ONE_MINUS_SRC_ALPHA) ||
+              (sfactor === ctx.ONE && dfactor === ctx.ONE_MINUS_SRC_COLOR)
+            ) {
+              return ctx.blendFuncSeparate(sfactor, dfactor, ctx.ZERO, ctx.ONE);
+            }
+            return origBlendFunc(sfactor, dfactor);
+          };
+        }
+        return ctx;
+      };
+      try {
+        return new spine.SpinePlayer(containerId, cfg);
+      } catch (reason) {
+        console.error("[SpinePlayer error]", cfg.skelUrl, reason);
+        showWarn(`SpinePlayer error (${cfg.skelUrl}): ${reason}`);
+        return null;
+      } finally {
+        HTMLCanvasElement.prototype.getContext = origGetContext;
+      }
+    }
+
+     // Применяет X / Y / Scale / Flip напрямую к WebGL-камере Spine (без мыла!)
+     function applyTransform(slot) {
+      if (!slot.player || !slot.baseBounds) return;
+      const p = slot.player;
+      const b = slot.baseBounds;
+      p.skeleton.scaleX = slot.flip ? -1 : 1;
+
+      const baseH = b.h / 0.76;
+      const baseW = baseH * (16 / 9);
+      const vpW = baseW / (slot.scale || 1);
+      const vpH = baseH / (slot.scale || 1);
+
+      const cx = slot.flip ? -(b.x + b.w / 2) : (b.x + b.w / 2);
+      const focusY = b.y + b.h * 0.72;
+      const anchorX = slot.idx === 0 ? 0.21 : 0.79;
+      const dxFrac = slot.x / 1920;
+      const dyFrac = slot.y / 1080;
+
+      const vp = {
+        x: cx - (anchorX + dxFrac) * vpW,
+        y: focusY - (0.55 - dyFrac) * vpH,
+        width: vpW,
+        height: vpH,
+        padLeft: 0, padRight: 0, padTop: 0, padBottom: 0
+      };
+
+      // Общий объект вьюпорта — при перетаскивании мышкой обновляется за O(1)
+      if (!p._studioVp) {
+        p._studioVp = { ...vp };
+        if (p.animationViewports && p.skeleton?.data?.animations) {
+          for (const a of p.skeleton.data.animations) {
+            p.animationViewports[a.name] = p._studioVp;
+          }
+        }
+      } else {
+        Object.assign(p._studioVp, vp);
+      }
+
+      if (p.currentViewport) Object.assign(p.currentViewport, vp);
+      if (p.previousViewport) Object.assign(p.previousViewport, vp);
+      p.viewportTransitionStart = 0;
+
+      if (p.config) {
+        p.config.viewport = { ...vp, transitionTime: 0 };
+      }
+      if (p.animationViewports) {
+        for (const k of Object.keys(p.animationViewports)) {
+          p.animationViewports[k] = p._studioVp;
+        }
+      }
+    }
+
+    function setSliderSafe(el, val) {
+      if (val < Number(el.min)) el.min = Math.floor(val);
+      if (val > Number(el.max)) el.max = Math.ceil(val);
+      el.value = val;
+    }
+
+    function syncTransformControls() {
+      const s = slots[activeSlotIdx];
+      const rx = Math.round(s.x);
+      const ry = Math.round(s.y);
+      setSliderSafe($("posX"), rx); $("posXVal").textContent = rx;
+      setSliderSafe($("posY"), ry); $("posYVal").textContent = ry;
+      setSliderSafe($("scaleR"), s.scale); $("scaleVal").textContent = s.scale.toFixed(2);
+      $("flipBtn").classList.toggle("active", s.flip);
+    }
+
+    function applyPart(slot, slotType, partName, opts = {}) {
+      if (!slot.player) return;
+      const state = slot.player.animationState;
+      const skelData = slot.player.skeleton.data;
+      const base = TRACK_BASE[slotType] ?? 90;
+      const clearMix = opts.mix ?? 0.12;
+
+      for (let t = base; t < base + TRACK_SPAN; t++) {
+        state.setEmptyAnimation(t, clearMix);
+      }
+      if (!partName || !slot.presets.parts[partName]) {
+        delete slot.activeParts[slotType];
+        return;
+      }
+      slot.activeParts[slotType] = partName;
+
+      const anims = slot.presets.parts[partName].anims || [];
+      // ФИКС #1: НЕ форсируем anims[0] с alpha=1.0, если все строки намеренно выключены (alpha=0)!
+      let active = anims.filter(a => a.alpha > 0);
+      if (!active.length) return;
+
+      // ФИКС #2: Для Mouth не запускаем одновременно все 3 строки (21_Close_Mouth_* и 22_Talk*)
+      if (slotType === "Mouth" && !opts.rawAll) {
+        if (opts.talking) {
+          const talkAnim = active.find(a => /talk/i.test(a.name));
+          active = talkAnim ? [talkAnim] : [active[active.length - 1]];
+        } else {
+          const closeAnim = active.find(a => !/talk/i.test(a.name));
+          active = closeAnim ? [closeAnim] : [active[0]];
+        }
+      }
+
+      active.forEach((a, idx) => {
+        if (idx >= TRACK_SPAN) return;
+        if (!skelData.findAnimation(a.name)) {
+          console.warn(`[${slot.charId}] Не найдена анимация в .skel: ${a.name}`);
+          return;
+        }
+        const entry = state.setAnimation(base + idx, a.name, opts.loop ?? a.loop);
+        entry.alpha = a.alpha;
+        entry.mixDuration = opts.mix ?? a.mix;
+        entry.timeScale = a.scale;
+        entry.delay = Math.max(0, a.delay || 0);
+      });
+    }
+
+    function applyGroup(slot, groupName) {
+      const g = slot.presets.groups[groupName];
+      if (!g) return;
+      slot.activeGroup = groupName;
+      slot.isTalking = false;
+      for (const st of Object.keys(TRACK_BASE)) {
+        if (!g.slots[st]) applyPart(slot, st, "");
+      }
+      for (const [st, pn] of Object.entries(g.slots)) {
+        applyPart(slot, st, pn);
+      }
+      if (slot.idx === activeSlotIdx) renderActiveSlotUI();
+    }
+
+    function clearLipSync(slot) {
+      if (!slot.player) return;
+      const state = slot.player.animationState;
+      const base = TRACK_BASE.Overwrite;
+      for (let t = base; t < base + TRACK_SPAN; t++) {
+        state.setEmptyAnimation(t, 0.08);
+      }
+    }
+
+    function pickLipSyncPart(slot, vowel) {
+      const ls = slot.presets.lipSync || { vowels: {}, other: [] };
+      let candidates = ls.vowels?.[vowel] || [];
+      if (!candidates.length) {
+        candidates = Object.values(ls.vowels || {}).flat();
+      }
+      if (!candidates.length) candidates = ls.other || [];
+      if (!candidates.length) return "";
+
+      // Пытаемся подобрать визему, подходящую под текущую эмоцию/рот
+      const hint = `${slot.activeGroup} ${slot.activeParts.Mouth || ""}`.toLowerCase();
+      const tokens = hint.split(/[^a-z]+/).filter(t => t.length >= 3 && !["mouth", "normal", "overwrite"].includes(t));
+      let best = candidates[0], bestScore = -1;
+      for (const name of candidates) {
+        const low = name.toLowerCase();
+        let score = 0;
+        for (const t of tokens) if (low.includes(t)) score += 2;
+        if (low.includes("talk")) score += 1;
+        if (score > bestScore) { bestScore = score; best = name; }
+      }
+      return best;
+    }
+
+    function renderActiveSlotUI() {
+      const s = slots[activeSlotIdx];
+      $("charSelect").value = s.charId || "";
+      syncTransformControls();
+
+      const metaDiv = $("charMeta");
+      metaDiv.textContent = s.charMeta
+        ? t("meta_info", { ver: s.charMeta.spineVersion, png: s.charMeta.textures.length, groups: s.charMeta.groups, ls: t(s.charMeta.hasLipSync ? "yes" : "no") })
+        : t("meta_empty");
+
+      const talkFound = findTalkAnim(s);
+      const ls = s.presets.lipSync || { vowels: {} };
+      const vSummary = Object.entries(ls.vowels || {}).filter(([, arr]) => arr.length).map(([k, arr]) => `${k}:${arr.length}`).join(", ");
+      $("lipInfo").textContent = t("lip_info", { talk: talkFound || t("lip_not_found") }) + (ls.hasOverwrite ? t("lip_overwrite", { v: vSummary || t("lip_has_overwrite") }) : "");
+
+      // Эмоции
+      const query = $("groupSearch").value.trim().toLowerCase();
+      const groupsDiv = $("groups");
+      groupsDiv.innerHTML = "";
+      Object.keys(s.presets.groups || {}).sort().forEach(gName => {
+        if (query && !gName.toLowerCase().includes(query)) return;
+        const btn = document.createElement("button");
+        btn.textContent = gName;
+        btn.title = gName;
+        btn.classList.toggle("active", s.activeGroup === gName);
+        btn.onclick = () => applyGroup(s, gName);
+        groupsDiv.appendChild(btn);
+      });
+
+      // Части вручную
+      const byType = {};
+      for (const [pName, info] of Object.entries(s.presets.parts || {})) {
+        (byType[info.type] ||= []).push(pName);
+      }
+      const slotsDiv = $("slots");
+      slotsDiv.innerHTML = "";
+      Object.keys(TRACK_BASE).forEach(st => {
+        const list = (byType[st] || []).sort();
+        if (!list.length) return;
+        const row = document.createElement("div");
+        row.className = "slot-item";
+        row.innerHTML = `<span>${st}</span>`;
+        const sel = document.createElement("select");
+        sel.innerHTML = `<option value="">${esc(t("opt_off"))}</option>` + list.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+        sel.value = s.activeParts[st] || "";
+        sel.onchange = () => applyPart(s, st, sel.value);
+        row.appendChild(sel);
+        slotsDiv.appendChild(row);
+      });
+
+      // Сырые анимации
+      const rawSel = $("rawAnimSelect");
+      rawSel.innerHTML = "";
+      if (s.player?.skeleton?.data) {
+        s.player.skeleton.data.animations.map(a => a.name).sort().forEach(name => {
+          const opt = document.createElement("option");
+          opt.value = name; opt.textContent = name;
+          rawSel.appendChild(opt);
+        });
+      }
+
+      renderSkinsUI(s);
+    }
+
+    window.addEventListener("error", (e) => {
+      showWarn(`JS Error: ${e.message} (${e.filename}:${e.lineno})`);
+    });
+    window.addEventListener("unhandledrejection", (e) => {
+      showWarn(`Promise Error: ${e.reason}`);
+    });
+
+    function disposeSlot(slot) {
+      if (slot.player) {
+        const oldPlayer = slot.player;
+        slot.player = null;
+        try {
+          // Реальное имя флага остановки в spine-player@3.8:
+          oldPlayer.stopRequestAnimationFrame = true;
+          oldPlayer.paused = true;
+          requestAnimationFrame(() => {
+            try { oldPlayer.assetManager?.dispose?.(); } catch {}
+          });
+        } catch (e) {
+          console.warn("dispose warning:", e);
+        }
+      }
+      $("player" + slot.idx).innerHTML = "";
+      slot.charId = "";
+      slot.charMeta = null;
+      slot.activeGroup = "";
+      slot.activeParts = {};
+      slot.activeSkins = [];
+      slot.baseBounds = null;
+      slot.isTalking = false;
+      slot.presets = { groups: {}, parts: {}, lipSync: { hasOverwrite: false, vowels: {}, other: [] } };
+    }
+
+    async function loadCharacterIntoSlot(slot, charId, desiredGroup = "", desiredParts = null, desiredSkins = null) {
+      const token = ++slot.loadToken;
+
+      if (!charId) {
+        disposeSlot(slot);
+        if (slot.idx === activeSlotIdx) renderActiveSlotUI();
+        return;
+      }
+      const meta = manifest.characters.find(c => c.id === charId);
+      if (!meta) return;
+
+      showWarn("");
+      // Быстрая проверка, что все PNG из manifest реально доступны на диске
+      for (const tex of (meta.textures || [])) {
+        const texUrl = assetUrl(meta.atlas.replace(/[^/]+$/, tex));
+        try {
+          const r = await fetch(texUrl, { method: "HEAD" });
+          if (slot.loadToken !== token) return;
+          if (!r.ok) {
+            showWarn(t("warn_tex_missing", { url: texUrl, status: r.status }));
+            return;
+          }
+        } catch (e) {
+          if (slot.loadToken !== token) return;
+          showWarn(t("warn_load_err", { id: charId, reason: e?.message || String(e) }));
+          return;
+        }
+      }
+
+      const presetUrl = assetUrl(meta.preset);
+      let loadedPresets = { groups: {}, parts: {}, lipSync: { hasOverwrite: false, vowels: {}, other: [] } };
+      if (presetUrl) {
+        try {
+          if (!presetCache.has(presetUrl)) {
+            const res = await fetch(presetUrl);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            presetCache.set(presetUrl, await res.json());
+          }
+          if (slot.loadToken !== token) return;
+          loadedPresets = presetCache.get(presetUrl);
+        } catch (e) {
+          if (slot.loadToken !== token) return;
+          showWarn(t("warn_load_err", { id: charId, reason: e?.message || String(e) }));
+          return;
+        }
+      }
+
+      disposeSlot(slot);
+      slot.charId = charId;
+      slot.charMeta = meta;
+      slot.presets = loadedPresets;
+
+      return new Promise(resolve => {
+        const created = createSpinePlayer("player" + slot.idx, {
+          skelUrl: assetUrl(meta.skel),
+          atlasUrl: assetUrl(meta.atlas),
+          alpha: true,
+          premultipliedAlpha: false,
+          viewport: { padLeft: 0, padRight: 0, padTop: 0, padBottom: 0, transitionTime: 0 },
+          showControls: slot.idx === 0,
+          backgroundColor: "#00000000",
+          success: (player) => {
+            if (slot.loadToken !== token) {
+              player.stopRequestAnimationFrame = true;
+              player.paused = true;
+              try { player.assetManager?.dispose?.(); } catch {}
+              resolve();
+              return;
+            }
+            slot.player = player;
+
+            const allSkinNames = player.skeleton.data.skins.map(s => s.name);
+            const startSkins = (desiredSkins && desiredSkins.length) ? desiredSkins : pickAutoSkins(allSkinNames);
+            if (allSkinNames.length > 1) applySkins(slot, startSkins);
+
+            if (desiredParts && Object.keys(desiredParts).length) {
+              slot.activeGroup = desiredGroup || "";
+              for (const [st, pn] of Object.entries(desiredParts)) applyPart(slot, st, pn);
+            } else {
+              const gNames = Object.keys(slot.presets.groups || {});
+              const first = (desiredGroup && slot.presets.groups[desiredGroup]) ? desiredGroup
+                : (slot.presets.groups["00_Def00"] ? "00_Def00" : gNames[0]);
+              if (first) applyGroup(slot, first);
+            }
+
+            player.animationState.apply(player.skeleton);
+            fixViewportFromBounds(slot);
+            if (typeof player.play === "function") player.play();
+
+            if (slot.idx === activeSlotIdx) renderActiveSlotUI();
+            resolve();
+          },
+          error: (_player, reason) => {
+            if (slot.loadToken === token) {
+              showWarn(t("warn_load_err", { id: charId, reason }));
+            }
+            resolve();
+          }
+        });
+        slot.player = created;
+        if (!created) resolve();
+      });
+    }
+
+    function populateCharSelect() {
+      const cat = $("catFilter").value;
+      const sel = $("charSelect");
+      const current = slots[activeSlotIdx].charId;
+      sel.innerHTML = `<option value="">${esc(t("opt_empty"))}</option>`;
+      manifest.characters
+        .filter(c => cat === "ALL" || c.category === cat)
+        .forEach(c => {
+          const opt = document.createElement("option");
+          opt.value = c.id;
+          opt.textContent = `${c.id} [${c.category}]${c.hasLipSync ? " • LS" : ""}`;
+          sel.appendChild(opt);
+        });
+      sel.value = current;
+    }
+
+    function findTalkAnim(slot) {
+      if (!slot.player?.skeleton?.data) return "";
+      const skelData = slot.player.skeleton.data;
+      const mouthPart = slot.activeParts.Mouth;
+      const anims = (mouthPart && slot.presets.parts[mouthPart]?.anims) || [];
+
+      // 1) Сначала ищем 22_Talk* внутри активного пресета Mouth (только существующие в .skel)
+      const inPart = anims.find(a => /talk/i.test(a.name) && skelData.findAnimation(a.name));
+      if (inPart) return inPart.name;
+
+      // 2) Если в пресете Mouth нет *talk*, ищем прямо в .skel подходящую под эмоцию
+      const allTalk = skelData.animations
+        .map(a => a.name)
+        .filter(n => /22_talk|talk/i.test(n));
+      if (allTalk.length) {
+        const hint = `${slot.activeGroup} ${mouthPart || ""}`.toLowerCase();
+        const tokens = hint.split(/[^a-z]+/).filter(t => t.length >= 3 && !["mouth", "normal"].includes(t));
+        let best = allTalk.find(n => /^22_talk$/i.test(n)) || allTalk[0];
+        let bestScore = -1;
+        for (const name of allTalk) {
+          const low = name.toLowerCase();
+          let score = 0;
+          for (const t of tokens) if (low.includes(t)) score += 2;
+          if (/^22_talk/i.test(name)) score += 1;
+          if (score > bestScore) { bestScore = score; best = name; }
+        }
+        return best;
+      }
+
+      // 3) Крайний фоллбек: последняя анимация в активном Mouth (например, 21_Close_Mouth_i_Berserk)
+      const valid = anims.filter(a => a.alpha > 0 && skelData.findAnimation(a.name));
+      return valid.length > 1 ? valid[valid.length - 1].name : "";
+    }
+
+    function setSlotTalking(slot, talking) {
+      if (!slot.player) return;
+      if (!!slot.isTalking === !!talking) return;
+      slot.isTalking = !!talking;
+
+      const state = slot.player.animationState;
+      const mouthBase = TRACK_BASE.Mouth;
+
+      if (talking) {
+        // Снимаем Overwrite (трек 80), чтобы он не перекрывал речь
+        clearLipSync(slot);
+        const talkName = findTalkAnim(slot);
+        if (!talkName) return;
+        for (let t = mouthBase + 1; t < mouthBase + TRACK_SPAN; t++) {
+          state.setEmptyAnimation(t, 0.05);
+        }
+        const entry = state.setAnimation(mouthBase, talkName, true);
+        entry.alpha = 1.0;
+        entry.mixDuration = 0.06;
+        entry.timeScale = 1.0;
+      } else {
+        if (slot.activeParts.Mouth) {
+          applyPart(slot, "Mouth", slot.activeParts.Mouth, { talking: false, mix: 0.08 });
+        } else {
+          state.setEmptyAnimation(mouthBase, 0.08);
+        }
+      }
+    }
+
+    function stopTyping() {
+      if (typingTimer) { clearInterval(typingTimer); typingTimer = null; }
+      slots.forEach(s => {
+        setSlotTalking(s, false);
+        clearLipSync(s);
+      });
+      $("dialogueText").textContent = $("textInput").value;
+    }
+
+    function playDialogueTyping(text, onDone, customSpeed = null) {
+      stopTyping();
+      if (!text) {
+        if (onDone) onDone();
+        return;
+      }
+
+      const slot = slots[activeSlotIdx];
+      const mode = $("lipMode").value;
+      const speed = Math.max(
+        1,
+        Number(customSpeed) || parseInt($("speedR").value, 10) || 36
+      );
+      const out = $("dialogueText");
+      out.textContent = "";
+
+      const startMs = performance.now();
+      let shownCount = 0;
+      let lastVowel = "";
+      let inPause = false;
+
+      if (mode === "talk" && slot.player) setSlotTalking(slot, true);
+
+      typingTimer = setInterval(() => {
+        const elapsed = performance.now() - startMs;
+        const target = Math.min(text.length, Math.floor(elapsed / speed) + 1);
+
+        if (target > shownCount) {
+          const chunk = text.slice(shownCount, target);
+          shownCount = target;
+          out.textContent = text.slice(0, shownCount);
+
+          let pendingVowel = "";
+          let shouldClear = false;
+          let soundPlayed = false;
+
+          for (const ch of chunk) {
+            if (!soundPlayed && !/[\s.,!?;:…—\-]/.test(ch)) {
+              playTypeSound(ch);
+              soundPlayed = true;
+            }
+            const isPause = /[.,!?;:…—\-]/.test(ch);
+            inPause = isPause;
+
+            if (mode === "vowels") {
+              if (isPause || ch === " ") {
+                pendingVowel = "";
+                shouldClear = true;
+              } else {
+                const v = VOWEL_MAP[ch.toLowerCase()];
+                if (v) {
+                  pendingVowel = v;
+                  shouldClear = false;
+                }
+              }
+            }
+          }
+
+          if (mode === "talk" && slot.player) {
+            setSlotTalking(slot, !inPause);
+          } else if (mode === "vowels" && slot.player) {
+            if (shouldClear) {
+              lastVowel = "";
+              clearLipSync(slot);
+            } else if (pendingVowel && pendingVowel !== lastVowel && slot.presets.lipSync?.hasOverwrite) {
+              lastVowel = pendingVowel;
+              const part = pickLipSyncPart(slot, pendingVowel);
+              if (part) applyPart(slot, "Overwrite", part, { mix: 0.05, loop: true });
+            }
+          }
+        }
+
+        if (mode === "flap" && slot.player) {
+          setSlotTalking(slot, !inPause && (Math.floor(elapsed / 140) % 2) === 0);
+        }
+
+        if (shownCount >= text.length) {
+          stopTyping();
+          if (onDone) onDone();
+        }
+      }, 16);
+    }
+    
+    let hasIconPng = false;
+    let hasArrowPng = false;
+    fetch(assetUrl("./studio_data/ui/T_Common_SeperatePoint_Icon.png"), { method: "HEAD" })
+      .then(r => { hasIconPng = r.ok; syncDialogueOverlay(); }).catch(() => {});
+    fetch(assetUrl("./studio_data/ui/T_CutScene_Arrow_Icon_Double.png"), { method: "HEAD" })
+      .then(r => { hasArrowPng = r.ok; syncDialogueOverlay(); }).catch(() => {});
+
+    function syncDialogueOverlay(clearText = false) {
+      const overlay = $("dialogueOverlay");
+      const box = $("dialogueBoxWrap");
+      const plate = $("namePlate");
+      const glow = $("nameGlow");
+      const rule = $("nameRule");
+      const text = $("dialogueText");
+      const hasSpeaker = !!$("speakerInput").value.trim();
+      const useCustom = !!(styleState.boxUrl || styleState.plateUrl);
+
+      overlay.classList.toggle("custom-box", useCustom);
+      overlay.style.display = styleState.showBox ? "flex" : "none";
+
+      plate.textContent = $("speakerInput").value;
+      plate.style.display = hasSpeaker ? "block" : "none";
+      glow.style.display = (!useCustom && hasSpeaker) ? "block" : "none";
+      rule.style.display = (!useCustom && hasSpeaker) ? "block" : "none";
+      rule.classList.toggle("no-icon", !hasIconPng);
+      text.classList.toggle("no-arrow", !hasArrowPng);
+      if (clearText === true) {
+        text.textContent = "";
+      } else if (!typingTimer) {
+        text.textContent = $("textInput").value;
+      }
+
+      const gf = $("gameFrame");
+      gf.classList.toggle("transparent-bg", styleState.bgTransparent && !styleState.bgUrl);
+      gf.style.backgroundColor = styleState.bgTransparent ? "transparent" : styleState.bgColor;
+      gf.style.backgroundImage = styleState.bgUrl ? `url("${styleState.bgUrl}")` : "";
+      $("bgGradient").style.display = (!useCustom && styleState.showBox && !styleState.hideGradient) ? "block" : "none";
+
+      const scale = (styleState.fontSize || 20) / 20; // 20 = 100% оригинального размера
+      const gradH = 42 * ((styleState.boxH || 155) / 155); // 155 = 100% высоты градиента
+      $("bgGradient").style.height = gradH + "cqh";
+
+      if (useCustom) {
+        plate.style.fontSize = "";
+        plate.style.fontFamily = styleState.fontFamily;
+        text.style.fontSize = styleState.fontSize + "px";
+        text.style.fontFamily = styleState.fontFamily;
+        box.style.minHeight = styleState.boxH + "px";
+        box.style.backgroundImage = styleState.boxUrl ? `url("${styleState.boxUrl}")` : "none";
+        box.style.backgroundColor = styleState.boxUrl ? "transparent" : "rgba(14, 15, 24, 0.86)";
+        box.style.border = styleState.boxUrl ? "none" : "1px solid rgba(255,255,255,0.18)";
+        plate.style.backgroundImage = styleState.plateUrl ? `url("${styleState.plateUrl}")` : "none";
+        plate.style.backgroundColor = styleState.plateUrl ? "transparent" : "#9e2434";
+        plate.style.border = styleState.plateUrl ? "none" : "1px solid rgba(255,255,255,0.28)";
+      } else {
+        plate.style.fontSize = (3.21 * scale).toFixed(2) + "cqh";
+        plate.style.fontFamily = styleState.fontFamily;
+        text.style.fontSize = (3.70 * scale).toFixed(2) + "cqh";
+        text.style.fontFamily = styleState.fontFamily;
+        box.style.minHeight = "";
+        box.style.backgroundImage = "none";
+        box.style.backgroundColor = "transparent";
+        box.style.border = "none";
+        plate.style.backgroundImage = "none";
+        plate.style.backgroundColor = "transparent";
+        plate.style.border = "none";
+      }
+    }
+
+    function captureCurrentLine() {
+      const s = slots[activeSlotIdx];
+      return {
+        slotIdx: activeSlotIdx,
+        charId: s.charId,
+        emotion: s.activeGroup,
+        parts: { ...s.activeParts },
+        x: s.x, y: s.y, scale: s.scale, flip: s.flip,
+        speaker: $("speakerInput").value,
+        text: $("textInput").value,
+        lipMode: $("lipMode").value,
+        typeSpeed: parseInt($("speedR").value, 10) || 36,
+        skins: [...(s.activeSkins || [])]
+      };
+    }
+
+    function sameSkinList(a, b) {
+      const sa = [...(a || [])].sort().join("|");
+      const sb = [...(b || [])].sort().join("|");
+      return sa === sb;
+    }
+
+    async function applyScriptLine(idx, withTyping = false, onDone = null) {
+      const line = scriptLines[idx];
+      if (!line) return;
+      currentLineIdx = idx;
+      activeSlotIdx = line.slotIdx ?? 0;
+      $("activeSlotSel").value = String(activeSlotIdx);
+
+      const s = slots[activeSlotIdx];
+      s.x = line.x ?? s.x;
+      s.y = line.y ?? s.y;
+      s.scale = line.scale ?? s.scale;
+      s.flip = !!line.flip;
+
+      if (line.charId && line.charId !== s.charId) {
+        await loadCharacterIntoSlot(s, line.charId, line.emotion, line.parts, line.skins);
+      } else if (!line.charId) {
+        if (s.charId) await loadCharacterIntoSlot(s, "");
+      } else {
+        if (Array.isArray(line.skins) && line.skins.length && !sameSkinList(line.skins, s.activeSkins)) {
+          applySkins(s, line.skins);
+        }
+        if (line.emotion && s.presets.groups[line.emotion]) applyGroup(s, line.emotion);
+        if (line.parts) {
+          if (!line.emotion) {
+            for (const st of Object.keys(TRACK_BASE)) {
+              if (!line.parts[st]) applyPart(s, st, "");
+            }
+          }
+          for (const [st, pn] of Object.entries(line.parts)) applyPart(s, st, pn);
+        }
+        applyTransform(s);
+      }
+
+      $("speakerInput").value = line.speaker || "";
+      $("textInput").value = line.text || "";
+      const lipSel = $("lipMode");
+      const desiredLip = line.lipMode || "talk";
+      lipSel.value = [...lipSel.options].some(o => o.value === desiredLip) ? desiredLip : "talk";
+
+      const rawSpeed = Number(line.typeSpeed);
+      const lineSpeed = (Number.isFinite(rawSpeed) && rawSpeed > 0)
+        ? rawSpeed
+        : (parseInt($("speedR").value, 10) || 36);
+      setSliderSafe($("speedR"), lineSpeed);
+      $("speedVal").textContent = String(lineSpeed);
+
+      syncDialogueOverlay(withTyping === true);
+      renderActiveSlotUI();
+      renderScriptList();
+
+      if (withTyping) playDialogueTyping(line.text || "", onDone, lineSpeed);
+    }
+
+    function renderScriptList() {
+      const list = $("scriptList");
+      list.innerHTML = "";
+      scriptLines.forEach((l, i) => {
+        const card = document.createElement("div");
+        card.className = "line-card" + (i === currentLineIdx ? " active" : "");
+        card.innerHTML = `
+          <div class="meta">
+            <span>#${i + 1} • ${esc(l.charId || "—")} (${esc(l.emotion || "manual")}) • ${esc(l.typeSpeed ?? 36)}ms</span>
+            <span>
+              <button data-act="up" style="padding:1px 5px;font-size:10px;">↑</button>
+              <button data-act="dn" style="padding:1px 5px;font-size:10px;">↓</button>
+              <button data-act="del" style="padding:1px 5px;font-size:10px;">✕</button>
+            </span>
+          </div>
+          <div class="txt"><b>${esc(l.speaker || "")}</b> ${esc(l.text || "")}</div>`;
+          card.onclick = (e) => {
+            const act = e.target.dataset?.act;
+            if (act === "del") {
+              scriptLines.splice(i, 1);
+              if (currentLineIdx > i) currentLineIdx--;
+              else if (currentLineIdx >= scriptLines.length) currentLineIdx = scriptLines.length - 1;
+              renderScriptList();
+              return;
+            }
+            if (act === "up") {
+              if (i > 0) {
+                [scriptLines[i - 1], scriptLines[i]] = [scriptLines[i], scriptLines[i - 1]];
+                if (currentLineIdx === i) currentLineIdx = i - 1;
+                else if (currentLineIdx === i - 1) currentLineIdx = i;
+                renderScriptList();
+              }
+              return;
+            }
+            if (act === "dn") {
+              if (i < scriptLines.length - 1) {
+                [scriptLines[i + 1], scriptLines[i]] = [scriptLines[i], scriptLines[i + 1]];
+                if (currentLineIdx === i) currentLineIdx = i + 1;
+                else if (currentLineIdx === i + 1) currentLineIdx = i;
+                renderScriptList();
+              }
+              return;
+            }
+            applyScriptLine(i, false);
+          };
+        list.appendChild(card);
+      });
+    }
+
+    // Автоподбор стартовых скинов для мультискин-моделей (SeNer, SeTam, SeEmi)
+    function pickAutoSkins(allSkins) {
+      const nonDef = allSkins.filter(s => s !== "default").sort();
+      if (!nonDef.length) return [];
+
+      const corePrefixes = new Set(["body", "hair", "head", "face", "ear", "ears", "tail", "cloth", "costume", "base", "main"]);
+      const picked = [];
+      const seenPrefix = new Set();
+
+      for (const name of nonDef) {
+        const prefix = name.replace(/\d+.*$/, "").toLowerCase();
+        if (corePrefixes.has(prefix) && !seenPrefix.has(prefix)) {
+          seenPrefix.add(prefix);
+          picked.push(name);
+        }
+      }
+      // Если ни одно имя не совпало с базовыми префиксами — берём первый не-default скин
+      if (!picked.length) picked.push(nonDef[0]);
+      return picked;
+    }
+
+    function fixViewportFromBounds(slot) {
+      if (!slot.player) return;
+      const skel = slot.player.skeleton;
+      try {
+        const prevScaleX = skel.scaleX;
+        skel.scaleX = 1;
+        skel.updateWorldTransform();
+        const off = new spine.Vector2();
+        const sz = new spine.Vector2();
+        skel.getBounds(off, sz, []);
+        skel.scaleX = prevScaleX;
+        if (sz.x > 10 && sz.y > 10) {
+          slot.baseBounds = { x: off.x, y: off.y, w: sz.x, h: sz.y };
+          applyTransform(slot);
+        }
+      } catch (e) {
+        console.warn("viewport recalc skipped:", e);
+      }
+    }
+
+    function applySkins(slot, skinNames) {
+      if (!slot.player) return;
+      const skel = slot.player.skeleton;
+      const data = skel.data;
+      const valid = (skinNames || []).filter(n => n !== "default" && data.findSkin(n));
+      slot.activeSkins = valid;
+
+      const combined = new spine.Skin("studio_combined");
+      const def = data.findSkin("default");
+      if (def) combined.addSkin(def);
+      for (const name of valid) combined.addSkin(data.findSkin(name));
+      skel.setSkin(combined);
+      skel.setSlotsToSetupPose();
+      slot.player.animationState.apply(skel);
+      skel.updateWorldTransform();
+      fixViewportFromBounds(slot);
+    }
+
+
+    function renderSkinsUI(slot) {
+      const block = $("skinsBlock");
+      const list = $("skinsList");
+      list.innerHTML = "";
+      const all = slot.player?.skeleton?.data?.skins?.map(s => s.name).filter(n => n !== "default") || [];
+      if (!all.length) {
+        block.style.display = "none";
+        return;
+      }
+      block.style.display = "block";
+      for (const name of all.sort()) {
+        const lbl = document.createElement("label");
+        lbl.style.cssText = "display:flex;align-items:center;gap:6px;padding:5px 7px;border:1px solid #323246;border-radius:6px;background:#242433;font-size:11px;cursor:pointer;";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = (slot.activeSkins || []).includes(name);
+        cb.onchange = () => {
+          const set = new Set(slot.activeSkins || []);
+          if (cb.checked) set.add(name); else set.delete(name);
+          applySkins(slot, [...set]);
+          // Повторно применяем активную группу/части, чтобы анимации не сбросились
+          if (slot.activeGroup && slot.presets.groups[slot.activeGroup]) {
+            applyGroup(slot, slot.activeGroup);
+          }
+        };
+        lbl.append(cb, document.createTextNode(name));
+        list.appendChild(lbl);
+      }
+    }
+
+    function tryLoadImg(url) {
+      return new Promise(res => {
+        const img = new Image();
+        if (!/^(blob:|data:)/i.test(url)) img.crossOrigin = "anonymous";
+        img.onload = () => res(img);
+        img.onerror = () => res(null);
+        img.src = url;
+      });
+    }
+    Promise.all([
+      tryLoadImg(assetUrl("./studio_data/ui/T_Shop_ItemLight_Deco.png")).then(im => uiImgs.glow = im),
+      tryLoadImg(assetUrl("./studio_data/ui/T_Common_SeperatePoint_Icon.png")).then(im => { uiImgs.icon = im; hasIconPng = !!im; }),
+      tryLoadImg(assetUrl("./studio_data/ui/T_CutScene_Arrow_Icon_Double.png")).then(im => { uiImgs.arrow = im; hasArrowPng = !!im; }),
+    ]).then(() => syncDialogueOverlay());
+
+     // Переносит текст по строкам, рисует с обводкой (paint-order: stroke fill)
+    // и возвращает координаты конца последней строки для иконки ▼
+    function drawWrappedTextStyled(ctx, text, x, y, maxW, lineH, strokeW) {
+      const paragraphs = (text || "").split("\n");
+      let cy = y;
+      let lastEndX = x;
+      let lastLineY = y;
+
+      for (const p of paragraphs) {
+        const words = p.split(" ");
+        let line = "";
+        for (const w of words) {
+          const test = line ? line + " " + w : w;
+          if (ctx.measureText(test).width > maxW && line) {
+            drawStrokedLine(ctx, line, x, cy, strokeW);
+            line = w;
+            cy += lineH;
+          } else {
+            line = test;
+          }
+        }
+        drawStrokedLine(ctx, line, x, cy, strokeW);
+        lastEndX = x + ctx.measureText(line).width;
+        lastLineY = cy;
+        cy += lineH;
+      }
+      return { endX: lastEndX, endY: lastLineY };
+    }
+
+    function drawStrokedLine(ctx, str, x, y, strokeW) {
+      if (!str) return;
+      ctx.save();
+      ctx.lineWidth = strokeW;
+      ctx.lineJoin = "round";
+      ctx.strokeText(str, x, y);
+      // Убираем тень у fillText, чтобы тень не двоилась
+      ctx.shadowColor = "transparent";
+      ctx.fillText(str, x, y);
+      ctx.restore();
+    }
+
+    function renderCompositeFrame(ctx, outW, outH) {
+      const frameEl = $("gameFrame");
+      const frameRect = frameEl.getBoundingClientRect();
+      const fw = frameRect.width || 1280;
+      const fh = frameRect.height || 720;
+
+      ctx.save();
+      ctx.clearRect(0, 0, outW, outH);
+      ctx.scale(outW / fw, outH / fh);
+
+      // 1. Фон
+      if (!styleState.bgTransparent) {
+        ctx.fillStyle = styleState.bgColor;
+        ctx.fillRect(0, 0, fw, fh);
+      }
+      if (styleState.bgImg) {
+        const bg = styleState.bgImg;
+        const s = Math.max(fw / bg.width, fh / bg.height);
+        const dw = bg.width * s, dh = bg.height * s;
+        ctx.drawImage(bg, (fw - dw) / 2, (fh - dh) / 2, dw, dh);
+      }
+
+      const useCustom = !!(styleState.boxUrl || styleState.plateUrl);
+
+      // Плавный fade-in в начале видео (0..1)
+      let introCharAlpha = 1, introUiAlpha = 1, introSlideX = 0;
+      if (recIntroStart > 0) {
+        const p = Math.min(1, (performance.now() - recIntroStart) / 480);
+        const ease = 1 - Math.pow(1 - p, 3);
+        introCharAlpha = ease;
+        introSlideX = -32 * (1 - ease);
+        const uiP = Math.max(0, Math.min(1, (p - 0.15) / 0.85));
+        introUiAlpha = 1 - Math.pow(1 - uiP, 2);
+        if (p >= 1) recIntroStart = 0;
+      }
+
+      // 2. Нижний градиент (под персонажами)
+      if (styleState.showBox && !useCustom && !styleState.hideGradient) {
+        ctx.save();
+        ctx.globalAlpha *= introUiAlpha;
+        const gEl = $("bgGradient").getBoundingClientRect();
+        const gy = gEl.top - frameRect.top;
+        const grad = ctx.createLinearGradient(0, fh, 0, gy);
+        grad.addColorStop(0.0,  "rgba(0, 21, 41, 0.62)");
+        grad.addColorStop(0.72, "rgba(0, 21, 41, 0.50)");
+        grad.addColorStop(1.0,  "rgba(0, 21, 41, 0.00)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, gy, fw, fh - gy);
+        ctx.restore();
+      }
+
+      // 3. Spine-персонажи
+      for (const idx of [1, 0]) {
+        const slot = slots[idx];
+        const glCanvas = $("player" + idx).querySelector("canvas");
+        if (!slot.player || !glCanvas) continue;
+
+        ctx.save();
+        ctx.globalAlpha *= introCharAlpha;
+        ctx.translate(introSlideX, 0);
+        ctx.drawImage(glCanvas, 0, 0, fw, fh);
+        ctx.restore();
+      }
+
+      // 4. UI диалога (поверх персонажей)
+      if (styleState.showBox) {
+        ctx.save();
+        ctx.globalAlpha *= introUiAlpha;
+        if (!useCustom) {
+          const speaker = $("speakerInput").value.trim();
+          const msg = $("dialogueText").textContent;
+          const shOff = fh * 0.0019;
+
+          if (speaker) {
+            if (uiImgs.glow) {
+              const gRect = $("nameGlow").getBoundingClientRect();
+              const glowImg = uiImgs.glow;
+              ctx.save();
+              ctx.globalAlpha *= 0.5;
+              const scale = Math.min(gRect.width / glowImg.width, gRect.height / glowImg.height);
+              const gw = glowImg.width * scale, gh = glowImg.height * scale;
+              ctx.drawImage(
+                glowImg,
+                gRect.left - frameRect.left + (gRect.width - gw) / 2,
+                gRect.top - frameRect.top + (gRect.height - gh) / 2,
+                gw, gh
+              );
+              ctx.restore();
+            }
+
+            const rRect = $("nameRule").getBoundingClientRect();
+            const rx = rRect.left - frameRect.left;
+            const ry = rRect.top - frameRect.top;
+            ctx.save();
+            const lg = ctx.createLinearGradient(rx, ry, rx + rRect.width, ry);
+            lg.addColorStop(0.0, "#419DE0");
+            lg.addColorStop(0.62, "#419DE0");
+            lg.addColorStop(1.0, "rgba(65, 157, 224, 0)");
+            ctx.fillStyle = lg;
+            ctx.fillRect(rx, ry, rRect.width, Math.max(1, rRect.height));
+            ctx.restore();
+
+            if (uiImgs.icon) {
+              const iw = fw * 0.0167, ih = fh * 0.0222;
+              ctx.drawImage(uiImgs.icon, rx - fw * 0.0095, ry + rRect.height / 2 - ih / 2, iw, ih);
+            } else {
+              const dSize = fh * 0.0065;
+              ctx.save();
+              ctx.translate(rx - fw * 0.0025 + dSize / 2, ry + rRect.height / 2);
+              ctx.rotate(Math.PI / 4);
+              ctx.fillStyle = "#9ee0ff";
+              ctx.shadowColor = "rgba(103, 189, 255, 0.95)";
+              ctx.shadowBlur = 10;
+              ctx.fillRect(-dSize / 2, -dSize / 2, dSize, dSize);
+              ctx.restore();
+            }
+
+            const pRect = $("namePlate").getBoundingClientRect();
+            const uiScale = (styleState.fontSize || 20) / 20;
+            const nameSize = fh * 0.0321 * uiScale;
+            ctx.save();
+            ctx.font = `500 ${nameSize}px ${styleState.fontFamily}`;
+            if ("letterSpacing" in ctx) ctx.letterSpacing = `${nameSize * 0.015}px`;
+            ctx.textAlign = "left";
+            ctx.textBaseline = "bottom";
+            ctx.fillStyle = "#67BDFF";
+            ctx.strokeStyle = "#1C2F4D";
+            ctx.shadowColor = "rgba(0, 0, 0, 0.8)";
+            ctx.shadowOffsetX = shOff;
+            ctx.shadowOffsetY = shOff;
+            drawStrokedLine(ctx, speaker, pRect.left - frameRect.left, pRect.bottom - frameRect.top, fh * 0.0032);
+            ctx.restore();
+          }
+
+          if (msg) {
+            const tRect = $("dialogueText").getBoundingClientRect();
+            const uiScale = (styleState.fontSize || 20) / 20;
+            const fontSize = fh * 0.0370 * uiScale;
+            const lineH = fontSize * 1.48;
+            const tx = tRect.left - frameRect.left;
+            const ty = tRect.top - frameRect.top;
+
+            ctx.save();
+            ctx.font = `400 ${fontSize}px ${styleState.fontFamily}`;
+            if ("letterSpacing" in ctx) ctx.letterSpacing = `${fontSize * 0.015}px`;
+            ctx.textAlign = "left";
+            ctx.textBaseline = "top";
+            ctx.fillStyle = "#C7EFFA";
+            ctx.strokeStyle = "rgba(28, 47, 77, 0.85)";
+            ctx.shadowColor = "rgba(0, 0, 0, 0.8)";
+            ctx.shadowOffsetX = shOff;
+            ctx.shadowOffsetY = shOff;
+
+            const { endX, endY } = drawWrappedTextStyled(ctx, msg, tx, ty, tRect.width, lineH, fh * 0.0028);
+            ctx.restore();
+
+            // Плавное покачивание стрелочки в такт A_loopNext (0.9с)
+            const phase = (performance.now() % 900) / 900;
+            const bounce = (-Math.cos(phase * Math.PI * 2) * 0.4 + 0.1) * (fh * 0.01);
+            const gap = fontSize * 0.35;
+            if (uiImgs.arrow) {
+              const as = fh * 0.019;
+              ctx.drawImage(uiImgs.arrow, endX + gap, endY + (fontSize - as) / 2 + bounce, as, as);
+            } else {
+              ctx.save();
+              ctx.font = `400 ${fontSize * 0.6}px system-ui, sans-serif`;
+              ctx.fillStyle = "#C7EFFA";
+              ctx.textAlign = "left";
+              ctx.textBaseline = "middle";
+              ctx.shadowColor = "rgba(0, 0, 0, 0.8)";
+              ctx.shadowOffsetX = fh * 0.0012;
+              ctx.shadowOffsetY = fh * 0.0012;
+              ctx.fillText("▼", endX + gap, endY + fontSize * 0.55 + bounce);
+              ctx.restore();
+            }
+          }
+        } else {
+          const boxEl = $("dialogueBoxWrap").getBoundingClientRect();
+          const bx = boxEl.left - frameRect.left, by = boxEl.top - frameRect.top;
+          if (styleState.boxImg) {
+            ctx.drawImage(styleState.boxImg, bx, by, boxEl.width, boxEl.height);
+          } else {
+            ctx.fillStyle = "rgba(14, 15, 24, 0.86)";
+            ctx.strokeStyle = "rgba(255,255,255,0.18)";
+            ctx.beginPath(); ctx.roundRect(bx, by, boxEl.width, boxEl.height, 10); ctx.fill(); ctx.stroke();
+          }
+
+          const speaker = $("speakerInput").value.trim();
+          if (speaker) {
+            const pEl = $("namePlate").getBoundingClientRect();
+            const px = pEl.left - frameRect.left, py = pEl.top - frameRect.top;
+            if (styleState.plateImg) ctx.drawImage(styleState.plateImg, px, py, pEl.width, pEl.height);
+            else { ctx.fillStyle = "#9e2434"; ctx.beginPath(); ctx.roundRect(px, py, pEl.width, pEl.height, 6); ctx.fill(); }
+            ctx.fillStyle = "#fff";
+            ctx.font = `700 16px ${styleState.fontFamily}`;
+            ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            ctx.fillText(speaker, px + pEl.width / 2, py + pEl.height / 2);
+          }
+
+          ctx.fillStyle = "#f6f6fb";
+          ctx.font = `400 ${styleState.fontSize}px ${styleState.fontFamily}`;
+          ctx.textAlign = "left"; ctx.textBaseline = "top";
+          ctx.shadowColor = "rgba(0,0,0,0.85)"; ctx.shadowBlur = 4;
+          drawWrappedTextStyled(ctx, $("dialogueText").textContent, bx + 30, by + 24, boxEl.width - 60, styleState.fontSize * 1.48, 0);
+        }
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+
+    async function exportPng() {
+      if (document.fonts?.ready) await document.fonts.ready;
+      const canvas = document.createElement("canvas");
+      canvas.width = 1920;
+      canvas.height = 1080;
+      renderCompositeFrame(canvas.getContext("2d"), 1920, 1080);
+
+      const a = document.createElement("a");
+      a.download = `dialogue_${Date.now()}.png`;
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+    }
+
+    // === ЗАПИСЬ ВИДЕО (WebM, 30 fps) ===
+    let recorder = null;
+    let recRaf = 0;
+    let recChunks = [];
+    let recStartTs = 0;
+    let recIntroStart = 0;
+
+    function pickVideoMime() {
+      const types = [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp8,opus",
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
+        "video/webm",
+        "video/mp4"
+      ];
+      return types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
+    }
+
+    function stopVideoRecording() {
+      if (recStartTimer) { clearTimeout(recStartTimer); recStartTimer = null; }
+      if (recRaf) { cancelAnimationFrame(recRaf); recRaf = 0; }
+      if (recorder && recorder.state !== "inactive") {
+        recorder.stop();
+      }
+      $("recToggleBtn").textContent = t("btn_rec_start");
+      $("recToggleBtn").classList.remove("primary");
+    }
+
+    async function startVideoRecording() {
+      if (recorder && recorder.state === "recording") {
+        stopVideoRecording();
+        return;
+      }
+      ensureAudioGraph();
+      if (document.fonts?.ready) await document.fonts.ready;
+
+      const [rw, rh] = ($("recResSel").value || "1280x720").split("x").map(Number);
+      const recCanvas = document.createElement("canvas");
+      recCanvas.width = rw;
+      recCanvas.height = rh;
+      const recCtx = recCanvas.getContext("2d");
+
+      const mime = pickVideoMime();
+      if (!mime) {
+        showWarn(t("warn_no_recorder"));
+        return;
+      }
+
+      recChunks = [];
+      const stream = recCanvas.captureStream(30);
+      // Подключаем аудиодорожку из Web Audio API!
+      if (audioDest) {
+        for (const tr of audioDest.stream.getAudioTracks()) stream.addTrack(tr);
+      }
+
+      recorder = new MediaRecorder(stream, {
+        mimeType: mime,
+        videoBitsPerSecond: rw >= 1920 ? 8_000_000 : 4_500_000,
+        audioBitsPerSecond: 128_000
+      });
+
+      recorder.ondataavailable = e => { if (e.data && e.data.size > 0) recChunks.push(e.data); };
+      recorder.onstop = () => {
+        const ext = mime.includes("mp4") ? "mp4" : "webm";
+        const blob = new Blob(recChunks, { type: mime });
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.download = `dialogue_${Date.now()}.${ext}`;
+        a.href = objUrl;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+        $("recStatus").textContent = t("rec_done", { mb: (blob.size / 1024 / 1024).toFixed(2) });
+      };
+
+      recStartTs = performance.now();
+      const loop = () => {
+        if (!recorder || recorder.state !== "recording") return;
+        renderCompositeFrame(recCtx, rw, rh);
+        const sec = ((performance.now() - recStartTs) / 1000).toFixed(1);
+        $("recStatus").textContent = t("rec_progress", { w: rw, h: rh, sec });
+        recRaf = requestAnimationFrame(loop);
+      };
+
+      recorder.start(250);
+      $("recToggleBtn").textContent = t("btn_rec_stop");
+      $("recToggleBtn").classList.add("primary");
+      recRaf = requestAnimationFrame(loop);
+    }
+
+    let scriptNextTimer = null;
+    let recStartTimer = null;
+
+    function stopScriptPlayback() {
+      scriptPlaying = false;
+      if (scriptNextTimer) { clearTimeout(scriptNextTimer); scriptNextTimer = null; }
+      if (recStartTimer) { clearTimeout(recStartTimer); recStartTimer = null; }
+      stopTyping();
+    }
+    
+    function playScriptFrom(idx, onFinish = null) {
+      if (scriptNextTimer) { clearTimeout(scriptNextTimer); scriptNextTimer = null; }
+      if (idx >= scriptLines.length) {
+        scriptPlaying = false;
+        if (onFinish) onFinish();
+        return;
+      }
+      scriptPlaying = true;
+      applyScriptLine(idx, true, () => {
+        if (!scriptPlaying) return;
+        scriptNextTimer = setTimeout(() => {
+          scriptNextTimer = null;
+          if (scriptPlaying) playScriptFrom(idx + 1, onFinish);
+        }, 900);
+      });
+    }
+
+    $("recToggleBtn").onclick = startVideoRecording;
+    $("recScriptBtn").onclick = async () => {
+      if (recorder && recorder.state === "recording") return;
+      if (!scriptLines.length) {
+        showWarn(t("warn_no_lines"));
+        return;
+      }
+      ensureAudioGraph();
+      stopScriptPlayback();
+
+      // 1. Заранее подготавливаем 1-го персонажа БЕЗ текста, чтобы не записывать загрузку
+      await applyScriptLine(0, false);
+      $("dialogueText").textContent = "";
+      await new Promise(r => requestAnimationFrame(r));
+
+      // 2. Включаем плавное появление (0.48с) и стартуем запись
+      recIntroStart = performance.now();
+      await startVideoRecording();
+
+      // 3. После завершения fade-in начинаем печать со звуком
+      recStartTimer = setTimeout(() => {
+        recStartTimer = null;
+        if (!recorder || recorder.state !== "recording") return;
+        playScriptFrom(0, stopVideoRecording);
+      }, 520);
+    };
+
+    // === АУДИО (идёт и в динамики, и в дорожку видеозаписи) ===
+    let audioCtx = null;
+    let audioDest = null;
+    let typeSfxBuffer = null;
+    let typeSfxRaw = null;
+    let customSfxLoaded = false;
+    let lastSfxMs = 0;
+
+    // Скачиваем сырой type_se заранее (до первого клика), чтобы не было писка на 1-х буквах
+    const typeSfxPrefetch = (async () => {
+      for (const ext of ["wav", "ogg"]) {
+        try {
+          const r = await fetch(assetUrl(`./studio_data/ui/type_se.${ext}`));
+          if (r.ok) {
+            typeSfxRaw = await r.arrayBuffer();
+            if (audioCtx && !customSfxLoaded && !typeSfxBuffer) {
+              typeSfxBuffer = await audioCtx.decodeAudioData(typeSfxRaw.slice(0));
+            }
+            return true;
+          }
+        } catch {}
+      }
+      return false;
+    })();
+
+    function ensureAudioGraph() {
+      if (audioCtx) {
+        if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+      audioDest = audioCtx.createMediaStreamDestination();
+
+      // Тихий keep-alive, чтобы аудиодорожка в WebM была непрерывной с 0.00с
+      const osc = audioCtx.createOscillator();
+      const silent = audioCtx.createGain();
+      silent.gain.value = 0;
+      osc.connect(silent);
+      silent.connect(audioDest);
+      osc.start();
+
+      if (typeSfxRaw && !customSfxLoaded && !typeSfxBuffer) {
+        audioCtx.decodeAudioData(typeSfxRaw.slice(0))
+          .then(buf => { if (!customSfxLoaded) typeSfxBuffer = buf; })
+          .catch(() => {});
+      }
+    }
+
+    $("sfxFile").onchange = async e => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      ensureAudioGraph();
+      if (!audioCtx) return;
+      customSfxLoaded = true;
+      typeSfxBuffer = await audioCtx.decodeAudioData(await f.arrayBuffer());
+    };
+
+    $("resetPosBtn").onclick = () => {
+      const s = slots[activeSlotIdx];
+      s.x = 0; s.y = 0; s.scale = 1; s.flip = false;
+      syncTransformControls();
+      applyTransform(s);
+    };
+
+    function playTypeSound(ch) {
+      if ($("sfxModeSel").value === "off") return;
+      if (!ch || /[\s.,!?;:…—\-]/.test(ch)) return;
+      const now = performance.now();
+      if (now - lastSfxMs < 35) return; // не чаще ~28 раз/сек
+      lastSfxMs = now;
+
+      ensureAudioGraph();
+      if (!audioCtx) return;
+      const vol = parseFloat($("sfxVolR").value) || 0.25;
+
+      const gain = audioCtx.createGain();
+      gain.gain.value = vol;
+      gain.connect(audioCtx.destination);
+      if (audioDest) gain.connect(audioDest);
+
+      if (typeSfxBuffer) {
+        const src = audioCtx.createBufferSource();
+        src.buffer = typeSfxBuffer;
+        src.connect(gain);
+        src.start();
+      } else {
+        // Встроенный мягкий UI-тик (если type_se.wav ещё не вытащен)
+        const t = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const env = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(980, t);
+        osc.frequency.exponentialRampToValueAtTime(520, t + 0.025);
+        env.gain.setValueAtTime(0.35, t);
+        env.gain.exponentialRampToValueAtTime(0.001, t + 0.028);
+        osc.connect(env);
+        env.connect(gain);
+        osc.start(t);
+        osc.stop(t + 0.03);
+      }
+    }
+
+    // Привязка UI
+    document.querySelectorAll(".tabs button").forEach(btn => {
+      btn.onclick = () => {
+        const panel = btn.closest(".panel");
+        panel.querySelectorAll(".tabs button").forEach(b => b.classList.remove("active"));
+        panel.querySelectorAll(".tab-body").forEach(t => t.classList.remove("active"));
+        btn.classList.add("active");
+        $(btn.dataset.tab).classList.add("active");
+      };
+    });
+
+    $("catFilter").onchange = populateCharSelect;
+    $("activeSlotSel").onchange = () => { activeSlotIdx = parseInt($("activeSlotSel").value, 10); renderActiveSlotUI(); };
+    $("charSelect").onchange = () => loadCharacterIntoSlot(slots[activeSlotIdx], $("charSelect").value);
+    $("groupSearch").oninput = renderActiveSlotUI;
+
+    ["posX", "posY", "scaleR"].forEach(id => {
+      $(id).oninput = () => {
+        const s = slots[activeSlotIdx];
+        s.x = parseInt($("posX").value, 10);
+        s.y = parseInt($("posY").value, 10);
+        s.scale = parseFloat($("scaleR").value);
+        syncTransformControls();
+        applyTransform(s);
+      };
+    });
+    $("flipBtn").onclick = () => {
+      const s = slots[activeSlotIdx];
+      s.flip = !s.flip;
+      syncTransformControls();
+      applyTransform(s);
+    };
+    $("clearSlotBtn").onclick = () => loadCharacterIntoSlot(slots[activeSlotIdx], "");
+
+    $("rawPlayBtn").onclick = () => {
+      const s = slots[activeSlotIdx], anim = $("rawAnimSelect").value, tr = parseInt($("rawTrack").value, 10) || 95;
+      if (s.player && anim) s.player.animationState.setAnimation(tr, anim, true);
+    };
+    $("rawStopBtn").onclick = () => {
+      const s = slots[activeSlotIdx], tr = parseInt($("rawTrack").value, 10) || 95;
+      if (s.player) s.player.animationState.setEmptyAnimation(tr, 0.15);
+    };
+
+    function revokeBlobUrl(url) {
+      if (url && url.startsWith("blob:")) URL.revokeObjectURL(url);
+    }
+
+    const bindFileToUrl = (inputId, urlKey, imgKey) => {
+      const el = $(inputId);
+      if (!el) { console.warn("Не найден элемент:", inputId); return; }
+      el.onchange = async e => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        const prevUrl = styleState[urlKey];
+        const url = URL.createObjectURL(f);
+        styleState[urlKey] = url;
+        styleState[imgKey] = await tryLoadImg(url);
+        revokeBlobUrl(prevUrl);
+        if (urlKey === "bgUrl") styleState.bgTransparent = false;
+        syncDialogueOverlay();
+      };
+    };
+    bindFileToUrl("bgFile", "bgUrl", "bgImg");
+    bindFileToUrl("boxFile", "boxUrl", "boxImg");
+    bindFileToUrl("plateFile", "plateUrl", "plateImg");
+
+    function setSolidBg(hex, transparent = false) {
+      revokeBlobUrl(styleState.bgUrl);
+      styleState.bgUrl = "";
+      styleState.bgImg = null;
+      $("bgFile").value = "";
+      styleState.bgTransparent = transparent;
+      if (!transparent) {
+        styleState.bgColor = hex;
+        $("bgColor").value = hex;
+      }
+      syncDialogueOverlay();
+    }
+
+    $("bgColor").oninput = e => setSolidBg(e.target.value, false);
+    $("clearBgBtn").onclick = () => setSolidBg("#0d0d12", false);
+    $("bgGreenBtn").onclick = () => setSolidBg("#00ff00", false);
+    $("bgBlueBtn").onclick = () => setSolidBg("#0000ff", false);
+    $("bgDarkBtn").onclick = () => setSolidBg("#0d0d12", false);
+    $("bgTransBtn").onclick = () => setSolidBg("#0d0d12", true);
+    $("hideGradCb").onchange = e => { styleState.hideGradient = e.target.checked; syncDialogueOverlay(); };
+    $("clearSpritesBtn").onclick = () => {
+      revokeBlobUrl(styleState.boxUrl);
+      revokeBlobUrl(styleState.plateUrl);
+      styleState.boxUrl = ""; styleState.plateUrl = "";
+      styleState.boxImg = null; styleState.plateImg = null;
+      $("boxFile").value = ""; $("plateFile").value = "";
+      syncDialogueOverlay();
+    };
+    $("showBoxSel").onchange = e => { styleState.showBox = e.target.value === "1"; syncDialogueOverlay(); };
+    $("fontSizeR").oninput = e => { styleState.fontSize = +e.target.value; $("fontSizeVal").textContent = styleState.fontSize; syncDialogueOverlay(); };
+    $("boxHR").oninput = e => { styleState.boxH = +e.target.value; $("boxHVal").textContent = styleState.boxH; syncDialogueOverlay(); };
+
+    $("speakerInput").oninput = () => syncDialogueOverlay(false);
+    $("textInput").oninput = () => syncDialogueOverlay(false);
+    $("speedR").oninput = e => { $("speedVal").textContent = e.target.value; };
+    $("previewTypeBtn").onclick = () => { ensureAudioGraph(); playDialogueTyping($("textInput").value); };
+    $("stopTypeBtn").onclick = stopTyping;
+    $("addLineBtn").onclick = () => {
+      scriptLines.push(captureCurrentLine());
+      currentLineIdx = scriptLines.length - 1;
+      renderScriptList();
+    };
+    $("updateLineBtn").onclick = () => {
+      if (currentLineIdx < 0) { scriptLines.push(captureCurrentLine()); currentLineIdx = 0; }
+      else scriptLines[currentLineIdx] = captureCurrentLine();
+      renderScriptList();
+    };
+    $("playScriptBtn").onclick = () => {
+      ensureAudioGraph();
+      playScriptFrom(currentLineIdx >= 0 ? currentLineIdx : 0);
+    };
+    $("stopScriptBtn").onclick = stopScriptPlayback;
+    $("exportPngBtn").onclick = exportPng;
+
+    $("exportJsonBtn").onclick = () => {
+      const blob = new Blob([JSON.stringify({ lines: scriptLines }, null, 2)], { type: "application/json" });
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.download = "dialogue_script.json";
+      a.href = objUrl;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+    };
+    $("importJsonBtn").onclick = () => $("importJsonFile").click();
+    $("importJsonFile").onchange = async e => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        const data = JSON.parse(await f.text());
+        scriptLines = Array.isArray(data.lines) ? data.lines : (Array.isArray(data) ? data : []);
+        currentLineIdx = scriptLines.length ? 0 : -1;
+        renderScriptList();
+        if (currentLineIdx >= 0) await applyScriptLine(0, false);
+      } catch (err) {
+        showWarn(`JSON error: ${err?.message || String(err)}`);
+      } finally {
+        e.target.value = "";
+      }
+    };
+
+    // Старт
+    syncDialogueOverlay();
+    if (location.protocol === "file:") {
+      showWarn(t("warn_file_proto"));
+    }
+
+    $("fontFamSel").onchange = e => { styleState.fontFamily = e.target.value; syncDialogueOverlay(); };
+
+    initLanguages();
+
+    fetch(assetUrl("./studio_data/manifest.json"))
+      .then(r => {
+        if (!r.ok) throw new Error(t("warn_no_manifest"));
+        return r.json();
+      })
+      .then(data => {
+        manifest = data;
+        populateCharSelect();
+        const def = manifest.characters.find(c => c.id === "MaRin00") || manifest.characters[0];
+        if (def) loadCharacterIntoSlot(slots[0], def.id);
+      })
+      .catch(err => showWarn(err.message));
+  </script>
+</body>
+</html>
